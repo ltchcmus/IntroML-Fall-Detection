@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { StyleSheet, View, Text, TouchableOpacity, Switch, Platform, Modal, TextInput } from 'react-native';
+import { StyleSheet, View, Text, TouchableOpacity, Switch, Platform, Modal, TextInput, Animated } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
+import { BlurView } from 'expo-blur';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function App() {
   const [permission, requestPermission] = useCameraPermissions();
@@ -8,7 +10,9 @@ export default function App() {
   const [sensitivity, setSensitivity] = useState('medium');
   const [result, setResult] = useState<any>(null);
   
-  // Lấy IP mặc định từ biến môi trường, fallback về '192.168.1.100'
+  const insets = useSafeAreaInsets();
+
+  // IP configuration
   const defaultIp = process.env.EXPO_PUBLIC_BACKEND_IP || '192.168.1.100';
   const [ipAddress, setIpAddress] = useState(defaultIp);
   
@@ -16,21 +20,28 @@ export default function App() {
   
   const cameraRef = useRef<any>(null);
   const wsRef = useRef<WebSocket | null>(null);
-  const intervalRef = useRef<NodeJS.Timeout | null>(null);
+  const isCapturingRef = useRef(false);
+
+  // Animation for "Fall Detected" alert
+  const alertAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     return () => stopStreaming();
   }, []);
 
-
-
-  // Thêm ref để track trạng thái capture thay vì dùng setInterval
-  const isCapturingRef = useRef(false);
+  useEffect(() => {
+    if (result && result.fall_detected) {
+      Animated.sequence([
+        Animated.timing(alertAnim, { toValue: 1, duration: 300, useNativeDriver: true }),
+        Animated.delay(2000),
+        Animated.timing(alertAnim, { toValue: 0, duration: 300, useNativeDriver: true })
+      ]).start();
+    }
+  }, [result]);
 
   const startStreaming = () => {
     if (isStreaming) return;
     
-    // Connect WebSocket
     const wsUrl = `ws://${ipAddress}:8000/ws/stream?camera_id=cam_01&sensitivity=${sensitivity}`;
     const ws = new WebSocket(wsUrl);
     
@@ -39,7 +50,6 @@ export default function App() {
       setIsStreaming(true);
       isCapturingRef.current = true;
       
-      // Hàm đệ quy để chụp ảnh, đợi ảnh trước chụp xong mới chụp ảnh sau
       const captureFrame = async () => {
         if (!isCapturingRef.current || ws.readyState !== WebSocket.OPEN) return;
         
@@ -49,7 +59,7 @@ export default function App() {
               quality: 0.1,
               base64: true,
               skipProcessing: true,
-              shutterSound: false // Tắt tiếng và hiệu ứng chớp (nếu OS hỗ trợ)
+              shutterSound: false
             });
             if (pic && pic.base64 && isCapturingRef.current) {
               ws.send(pic.base64);
@@ -59,7 +69,6 @@ export default function App() {
           console.log("Error capturing frame", e);
         }
         
-        // Gọi lại chính nó sau 100ms
         if (isCapturingRef.current) {
           setTimeout(captureFrame, 100);
         }
@@ -102,17 +111,11 @@ export default function App() {
     setResult(null);
   };
 
-  const toggleSensitivity = () => {
-    const levels = ['low', 'medium', 'high'];
-    const next = levels[(levels.indexOf(sensitivity) + 1) % levels.length];
-    setSensitivity(next);
-  };
-
   if (!permission) return <View />;
   if (!permission.granted) {
     return (
       <View style={styles.container}>
-        <Text style={{ textAlign: 'center', color: 'white' }}>We need your permission to show the camera</Text>
+        <Text style={{ textAlign: 'center', color: 'white', marginBottom: 20 }}>We need your permission to show the camera</Text>
         <TouchableOpacity onPress={requestPermission} style={styles.button}>
           <Text style={styles.buttonText}>Grant Permission</Text>
         </TouchableOpacity>
@@ -122,97 +125,128 @@ export default function App() {
 
   return (
     <View style={styles.container}>
-      {/* Top Bar cho Settings */}
-      <View style={styles.topBar}>
-        <TouchableOpacity style={styles.badge} onPress={() => setShowSettings(true)}>
-          <Text style={styles.badgeText}>⚙️ Settings</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.badge} onPress={toggleSensitivity}>
-          <Text style={styles.badgeText}>Sensitivity: {sensitivity.toUpperCase()}</Text>
-        </TouchableOpacity>
-        <View style={styles.badge}>
-          <Text style={styles.badgeText}>{isStreaming ? 'STREAMING' : 'READY'}</Text>
-        </View>
-      </View>
+      {/* Background Gradient / Color */}
+      <View style={StyleSheet.absoluteFillObject} style={{ backgroundColor: '#0A0A0A', flex: 1, position: 'absolute', width: '100%', height: '100%' }} />
 
-      {/* Settings Modal */}
-      <Modal visible={showSettings} animationType="slide" transparent={true}>
-        <View style={styles.modalContainer}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>App Settings</Text>
-            
-            <Text style={styles.label}>Backend IP Address:</Text>
-            <TextInput
-              style={styles.input}
-              value={ipAddress}
-              onChangeText={setIpAddress}
-              keyboardType="numeric"
-            />
-
-            <Text style={styles.label}>Sensitivity:</Text>
-            <View style={styles.sensitivityRow}>
-              {['low', 'medium', 'high'].map(s => (
-                <TouchableOpacity 
-                  key={s} 
-                  style={[styles.senBtn, sensitivity === s && styles.senBtnActive]}
-                  onPress={() => setSensitivity(s)}
-                >
-                  <Text style={styles.senBtnText}>{s}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <TouchableOpacity style={styles.closeButton} onPress={() => setShowSettings(false)}>
-              <Text style={styles.buttonText}>Close</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Màn hình Camera nằm ở giữa */}
-      <View style={styles.cameraContainer}>
-        <CameraView 
-          style={styles.camera} 
-          facing="back"
-          ref={cameraRef}
-        />
+      {/* Main Content */}
+      <View style={[styles.mainContent, { paddingTop: Math.max(insets.top, 40) }]}>
         
-        {/* Draw Bounding Box if fall is detected and bbox exists */}
-        {result && result.bounding_box && (
-          <View style={[
-            styles.boundingBox, 
-            { 
-              borderColor: result.fall_detected ? 'red' : 'green',
-              // Tạm thời fix tọa độ
-              left: '20%', 
-              top: '20%',
-              width: '60%',
-              height: '60%'
+        {/* Top Bar (Glassmorphism) */}
+        <BlurView intensity={30} style={styles.topBar} tint="dark">
+          <TouchableOpacity style={styles.iconBtn} onPress={() => setShowSettings(true)}>
+            <Text style={styles.iconText}>⚙️</Text>
+          </TouchableOpacity>
+          <View style={styles.statusBadge}>
+            <View style={[styles.statusDot, { backgroundColor: isStreaming ? '#00FF00' : '#FF3B30' }]} />
+            <Text style={styles.statusText}>{isStreaming ? 'LIVE' : 'STANDBY'}</Text>
+          </View>
+          <TouchableOpacity style={styles.iconBtn} onPress={() => setSensitivity(s => s === 'high' ? 'low' : s === 'low' ? 'medium' : 'high')}>
+            <Text style={styles.iconText}>🎯 {sensitivity.toUpperCase()}</Text>
+          </TouchableOpacity>
+        </BlurView>
+
+        {/* Settings Modal */}
+        <Modal visible={showSettings} animationType="fade" transparent={true}>
+          <BlurView intensity={50} tint="dark" style={styles.modalContainer}>
+            <View style={styles.modalContent}>
+              <Text style={styles.modalTitle}>Configuration</Text>
+              
+              <Text style={styles.label}>Backend IP Address</Text>
+              <TextInput
+                style={styles.input}
+                value={ipAddress}
+                onChangeText={setIpAddress}
+                keyboardType="numeric"
+                placeholderTextColor="#666"
+              />
+
+              <Text style={styles.label}>AI Sensitivity</Text>
+              <View style={styles.sensitivityRow}>
+                {['low', 'medium', 'high'].map(s => (
+                  <TouchableOpacity 
+                    key={s} 
+                    style={[styles.senBtn, sensitivity === s && styles.senBtnActive]}
+                    onPress={() => setSensitivity(s)}
+                  >
+                    <Text style={[styles.senBtnText, sensitivity === s && { color: '#fff' }]}>{s.toUpperCase()}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <TouchableOpacity style={styles.closeButton} onPress={() => setShowSettings(false)}>
+                <Text style={styles.buttonText}>Save & Close</Text>
+              </TouchableOpacity>
+            </View>
+          </BlurView>
+        </Modal>
+
+        {/* Camera Feed */}
+        <View style={styles.cameraWrapper}>
+          <CameraView 
+            style={styles.camera} 
+            facing="back"
+            ref={cameraRef}
+          />
+          
+          {/* Enhanced Bounding Box */}
+          {result && result.bounding_box && (
+            <View style={[
+              styles.boundingBox, 
+              { 
+                borderColor: result.fall_detected ? '#FF3B30' : '#34C759',
+                left: '20%', 
+                top: '20%',
+                width: '60%',
+                height: '60%'
+              }
+            ]}>
+              <BlurView intensity={80} tint={result.fall_detected ? "dark" : "light"} style={[styles.boxLabel, { backgroundColor: result.fall_detected ? 'rgba(255, 59, 48, 0.8)' : 'rgba(52, 199, 89, 0.8)' }]}>
+                <Text style={styles.boxLabelText}>{result.person_id}</Text>
+                {result.timestamp && (
+                  <Text style={styles.boxTimeText}>{new Date(result.timestamp).toLocaleTimeString()}</Text>
+                )}
+              </BlurView>
+            </View>
+          )}
+
+          {/* Animated Fall Alert */}
+          <Animated.View style={[
+            styles.alertOverlay,
+            {
+              opacity: alertAnim,
+              transform: [{
+                scale: alertAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [0.8, 1]
+                })
+              }]
             }
           ]}>
-            <Text style={[styles.boxLabel, { backgroundColor: result.fall_detected ? 'red' : 'green' }]}>
-              {result.person_id}
-            </Text>
-          </View>
-        )}
-      </View>
+            <BlurView intensity={70} tint="dark" style={styles.alertBlur}>
+              <Text style={styles.alertIcon}>🚨</Text>
+              <Text style={styles.alertText}>FALL DETECTED</Text>
+              {result && (
+                <Text style={styles.alertSubText}>Confidence: {(result.fall_probability * 100).toFixed(1)}%</Text>
+              )}
+            </BlurView>
+          </Animated.View>
+        </View>
 
-      {/* Bottom Controls */}
-      <View style={styles.bottomBar}>
-        {/* Result Alert */}
-        {result && result.fall_detected && (
-          <View style={styles.alertBox}>
-            <Text style={styles.alertText}>🚨 FALL DETECTED! 🚨</Text>
-            <Text style={styles.alertSubText}>Probability: {result.fall_probability}</Text>
-          </View>
-        )}
+        {/* Bottom Controls */}
+        <View style={[styles.bottomBar, { paddingBottom: Math.max(insets.bottom, 20) }]}>
+          <TouchableOpacity 
+            style={[styles.streamButton, isStreaming && styles.streamButtonActive]} 
+            onPress={isStreaming ? stopStreaming : startStreaming}
+            activeOpacity={0.8}
+          >
+            <BlurView intensity={40} tint={isStreaming ? "dark" : "light"} style={styles.streamButtonInner}>
+              <Text style={styles.streamButtonText}>
+                {isStreaming ? 'STOP TRACKING' : 'START TRACKING'}
+              </Text>
+            </BlurView>
+          </TouchableOpacity>
+        </View>
 
-        <TouchableOpacity 
-          style={[styles.streamButton, isStreaming && styles.streamButtonActive]} 
-          onPress={isStreaming ? stopStreaming : startStreaming}
-        >
-          <Text style={styles.buttonText}>{isStreaming ? 'Stop Stream' : 'Start Stream'}</Text>
-        </TouchableOpacity>
       </View>
     </View>
   );
@@ -221,149 +255,215 @@ export default function App() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: 'black',
+    backgroundColor: '#000',
+  },
+  mainContent: {
+    flex: 1,
+    display: 'flex',
     flexDirection: 'column',
-    justifyContent: 'space-between',
-    paddingTop: 40,
-    paddingBottom: 20,
-    paddingHorizontal: 20,
-  },
-  cameraContainer: {
-    flex: 1,
-    marginVertical: 10,
-    borderRadius: 15,
-    overflow: 'hidden',
-    backgroundColor: '#333',
-  },
-  camera: {
-    flex: 1,
-    width: '100%',
-    height: '100%',
   },
   topBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    padding: 40,
-    paddingTop: 60,
-  },
-  badge: {
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    padding: 8,
-    borderRadius: 8,
-  },
-  badgeText: {
-    color: '#fff',
-    fontWeight: 'bold',
-  },
-  bottomBar: {
-    position: 'absolute',
-    bottom: 50,
-    width: '100%',
     alignItems: 'center',
-  },
-  streamButton: {
-    backgroundColor: '#2196F3',
+    paddingHorizontal: 20,
     paddingVertical: 15,
-    paddingHorizontal: 30,
-    borderRadius: 30,
+    marginHorizontal: 15,
+    borderRadius: 20,
+    overflow: 'hidden',
+    zIndex: 10,
+    marginBottom: 15,
   },
-  streamButtonActive: {
-    backgroundColor: '#F44336',
+  iconBtn: {
+    padding: 10,
   },
-  buttonText: {
+  iconText: {
+    fontSize: 16,
     color: '#fff',
-    fontSize: 16,
-    fontWeight: 'bold',
+    fontWeight: '600',
   },
-  alertBox: {
-    position: 'absolute',
-    top: '40%',
-    alignSelf: 'center',
-    backgroundColor: 'rgba(255, 0, 0, 0.8)',
-    padding: 20,
-    borderRadius: 10,
+  statusBadge: {
+    flexDirection: 'row',
     alignItems: 'center',
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
   },
-  alertText: {
-    color: 'white',
-    fontSize: 24,
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    marginRight: 6,
+  },
+  statusText: {
+    color: '#fff',
     fontWeight: 'bold',
+    fontSize: 12,
+    letterSpacing: 1,
   },
-  alertSubText: {
-    color: 'white',
-    fontSize: 16,
-    marginTop: 5,
+  cameraWrapper: {
+    flex: 1,
+    marginHorizontal: 15,
+    borderRadius: 30,
+    overflow: 'hidden',
+    backgroundColor: '#111',
+    position: 'relative',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+  },
+  camera: {
+    flex: 1,
   },
   boundingBox: {
     position: 'absolute',
     borderWidth: 3,
+    borderRadius: 8,
     backgroundColor: 'transparent',
   },
   boxLabel: {
     position: 'absolute',
-    top: -20,
+    top: -40,
     left: -3,
-    color: 'white',
-    paddingHorizontal: 4,
-    fontWeight: 'bold',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
     overflow: 'hidden',
+  },
+  boxLabelText: {
+    color: 'white',
+    fontWeight: 'bold',
+    fontSize: 14,
+  },
+  boxTimeText: {
+    color: 'rgba(255,255,255,0.8)',
+    fontSize: 10,
+  },
+  alertOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    justifyContent: 'center',
+    alignItems: 'center',
+    pointerEvents: 'none',
+  },
+  alertBlur: {
+    padding: 30,
+    borderRadius: 24,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 59, 48, 0.5)',
+    overflow: 'hidden',
+  },
+  alertIcon: {
+    fontSize: 48,
+    marginBottom: 10,
+  },
+  alertText: {
+    color: '#FF3B30',
+    fontSize: 28,
+    fontWeight: '900',
+    letterSpacing: 2,
+  },
+  alertSubText: {
+    color: '#fff',
+    fontSize: 16,
+    marginTop: 8,
+    fontWeight: '500',
+  },
+  bottomBar: {
+    paddingTop: 20,
+    alignItems: 'center',
+    paddingHorizontal: 20,
+  },
+  streamButton: {
+    width: '100%',
+    height: 60,
+    borderRadius: 30,
+    overflow: 'hidden',
+    backgroundColor: '#007AFF', // Fallback color
+  },
+  streamButtonActive: {
+    backgroundColor: '#FF3B30',
+  },
+  streamButtonInner: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  streamButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '800',
+    letterSpacing: 1.5,
   },
   modalContainer: {
     flex: 1,
     justifyContent: 'center',
-    backgroundColor: 'rgba(0,0,0,0.7)',
     padding: 20,
   },
   modalContent: {
-    backgroundColor: 'white',
-    padding: 20,
-    borderRadius: 15,
+    backgroundColor: '#1C1C1E',
+    padding: 25,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
   },
   modalTitle: {
-    fontSize: 20,
+    fontSize: 24,
     fontWeight: 'bold',
-    marginBottom: 20,
+    color: '#fff',
+    marginBottom: 25,
     textAlign: 'center',
   },
   label: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    marginTop: 10,
-    marginBottom: 5,
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#8E8E93',
+    marginTop: 15,
+    marginBottom: 8,
+    textTransform: 'uppercase',
   },
   input: {
-    borderWidth: 1,
-    borderColor: '#ccc',
-    padding: 10,
-    borderRadius: 8,
+    backgroundColor: '#2C2C2E',
+    color: '#fff',
+    padding: 15,
+    borderRadius: 12,
     fontSize: 16,
   },
   sensitivityRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginTop: 10,
+    gap: 10,
   },
   senBtn: {
-    padding: 10,
-    borderWidth: 1,
-    borderColor: '#ccc',
-    borderRadius: 8,
     flex: 1,
-    marginHorizontal: 5,
+    padding: 12,
+    backgroundColor: '#2C2C2E',
+    borderRadius: 12,
     alignItems: 'center',
   },
   senBtnActive: {
-    backgroundColor: '#2196F3',
-    borderColor: '#2196F3',
+    backgroundColor: '#007AFF',
   },
   senBtnText: {
+    color: '#8E8E93',
     fontWeight: 'bold',
+    fontSize: 14,
   },
   closeButton: {
-    backgroundColor: '#333',
-    padding: 15,
-    borderRadius: 8,
+    backgroundColor: '#fff',
+    padding: 16,
+    borderRadius: 16,
     alignItems: 'center',
     marginTop: 30,
+  },
+  buttonText: {
+    color: '#000',
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
+  button: {
+    backgroundColor: '#007AFF',
+    padding: 15,
+    borderRadius: 10,
   }
 });

@@ -45,3 +45,5 @@ example
 !.env
 
 .venv/
+
+venv/
