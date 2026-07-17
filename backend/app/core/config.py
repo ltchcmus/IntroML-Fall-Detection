@@ -8,7 +8,7 @@ class Settings(BaseSettings):
     APP_NAME: str = "Fall Detection API"
     
     # 3rd Party API Settings
-    THIRD_PARTY_API_URL: str = os.getenv("THIRD_PARTY_API_URL", "http://localhost:8000/api/v1/predictions/segment")
+    THIRD_PARTY_API_URL: str = os.getenv("THIRD_PARTY_API_URL", "http://localhost:8001/api/v1/predictions/segment")
     
     # Video Processing Settings
     VIDEO_FPS: int = int(os.getenv("VIDEO_FPS", "30"))
@@ -17,7 +17,4 @@ class Settings(BaseSettings):
     # Video Compression Settings
     VIDEO_RESOLUTION_MAX_EDGE: int = int(os.getenv("VIDEO_RESOLUTION_MAX_EDGE", "640"))
     
-    # YOLO Human Crop Toggle (Legacy)
-    ENABLE_HUMAN_CROP: bool = os.getenv("ENABLE_HUMAN_CROP", "false").lower() in ("true", "1", "yes")
-
 settings = Settings()
