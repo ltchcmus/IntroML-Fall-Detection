@@ -8,71 +8,45 @@ class AIClient:
     def __init__(self):
         self.api_url = settings.THIRD_PARTY_API_URL
 
-    def predict_video(self, video_path: str, person_id: str, camera_id: str, sensitivity: str = "medium"):
+    def predict_segment(self, video_path: str, camera_id: str, stream_id: str, sequence_number: int, segment_start: float, segment_end: float, sensitivity: str = "medium"):
         """
-        Gửi request POST tới 3rd-party API để dự đoán Fall/Non-Fall.
+        Gửi request POST tới AI Backend (segment API) để dự đoán.
         """
         result = None
-        USE_MOCK = True  # TODO: THỊNH - Đổi thành False để gọi API thật
         
-        if USE_MOCK:
-            # --- MOCK IMPLEMENTATION ĐỂ TEST UI ---
-            import time
-            import random
-            time.sleep(0.5)
-            
-            is_fall = random.choice([True, False])
-            prob = random.uniform(0.8, 1.0) if is_fall else random.uniform(0.0, 0.3)
-            
-            result = {
-                "prediction": "fall" if is_fall else "non_fall",
-                "fall_probability": round(prob, 2),
-                "fall_detected": is_fall,
-                "sensitivity_used": sensitivity,
-                "person_id": person_id,
-                "timestamp": datetime.utcnow().isoformat()
-            }
-        else:
-            # --- REAL API CALL ---
-            # TODO: THỊNH - Uncomment và chỉnh sửa đoạn code dưới đây để gọi API
-            """
-            try:
-                with open(video_path, 'rb') as f:
-                    files = {'video': (os.path.basename(video_path), f, 'video/mp4')}
-                    data = {
-                        'person_id': person_id,
-                        'camera_id': camera_id,
-                        'sensitivity': sensitivity
-                    }
-                    response = requests.post(self.api_url, files=files, data=data, timeout=5)
-                    response.raise_for_status()
-                    
-                    api_data = response.json()
-                    result = {
-                        "prediction": api_data.get("prediction", "non_fall"),
-                        "fall_probability": api_data.get("fall_probability", 0.0),
-                        "fall_detected": api_data.get("fall_detected", False),
-                        "sensitivity_used": api_data.get("sensitivity_used", sensitivity),
-                        "person_id": person_id,
-                        "timestamp": datetime.utcnow().isoformat()
-                    }
-            except Exception as e:
-                print(f"Lỗi gọi API AI: {e}")
-                # Trả về kết quả mặc định nếu lỗi
-                result = {
-                    "prediction": "non_fall",
-                    "fall_probability": 0.0,
-                    "fall_detected": False,
-                    "sensitivity_used": sensitivity,
-                    "person_id": person_id,
-                    "timestamp": datetime.utcnow().isoformat()
+        try:
+            with open(video_path, 'rb') as f:
+                files = {'file': (os.path.basename(video_path), f, 'video/mp4')}
+                data = {
+                    'camera_id': camera_id,
+                    'stream_id': stream_id,
+                    'sequence_number': sequence_number,
+                    'segment_start_seconds': segment_start,
+                    'segment_end_seconds': segment_end,
+                    'sensitivity': sensitivity
                 }
-            """
-            pass # Xóa pass khi uncomment đoạn trên
-        
-        # Ghi Log vào SQLite
-        if result:
-            self._log_prediction(result)
+                response = requests.post(self.api_url, files=files, data=data, timeout=10)
+                response.raise_for_status()
+                
+                result = response.json()
+        except Exception as e:
+            print(f"Lỗi gọi API AI: {e}")
+            result = {
+                "error": True,
+                "message": str(e)
+            }
+            
+        # Ghi Log vào SQLite cho những track bị fall
+        if result and "people" in result:
+            for person in result.get("people", []):
+                person["person_id"] = f"{camera_id}_track_{person.get('track_id')}"
+                self._log_prediction({
+                    "person_id": person["person_id"],
+                    "prediction": person.get("prediction", "non_fall"),
+                    "fall_probability": person.get("fall_probability", 0.0),
+                    "fall_detected": person.get("fall_detected", False),
+                    "sensitivity_used": sensitivity
+                })
         
         return result
 

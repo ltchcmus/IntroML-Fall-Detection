@@ -4,6 +4,9 @@ import numpy as np
 import asyncio
 import base64
 import time
+import uuid
+import os
+import shutil
 from typing import List, Dict
 from ...services.video_processor import VideoProcessor
 from ...services.ai_client import AIClient
@@ -31,14 +34,47 @@ manager = ConnectionManager()
 video_processor = VideoProcessor()
 ai_client = AIClient()
 
+async def process_segment_task(process_frames, stream_id, sequence_number, seg_start, seg_end, camera_id, sensitivity, websocket):
+    try:
+        def sync_task():
+            video_path = video_processor.create_segment(process_frames)
+            res = None
+            if video_path:
+                shutil.copy(video_path, "debug_last_segment.mp4")
+                res = ai_client.predict_segment(
+                    video_path=video_path,
+                    camera_id=camera_id,
+                    stream_id=stream_id,
+                    sequence_number=sequence_number,
+                    segment_start=seg_start,
+                    segment_end=seg_end,
+                    sensitivity=sensitivity
+                )
+                if os.path.exists(video_path):
+                    os.remove(video_path)
+            return res
+            
+        result = await asyncio.to_thread(sync_task)
+        if result:
+            await manager.send_personal_message(result, websocket)
+    except Exception as e:
+        print(f"Error in background task: {e}")
+
 @router.websocket("/ws/stream")
 async def websocket_stream(websocket: WebSocket, camera_id: str = "cam_01", sensitivity: str = "medium"):
     """
     WebSocket endpoint for receiving video stream from mobile UI.
     """
     await manager.connect(websocket)
+    
+    # Khởi tạo tracking state cho mỗi connection (stream)
+    stream_id = uuid.uuid4().hex
+    sequence_number = 1
+    
     frame_buffer = []
-    last_process_time = time.time()
+    # Lưu thời điểm bắt đầu của segment hiện tại theo thời gian thực (giả định real-time capture)
+    stream_start_time = time.time()
+    segment_start_time = stream_start_time
     
     try:
         while True:
@@ -57,45 +93,42 @@ async def websocket_stream(websocket: WebSocket, camera_id: str = "cam_01", sens
                 frame_buffer.append(frame)
                 
             current_time = time.time()
-            # Maintain the buffer to only keep the last VIDEO_WINDOW_SECONDS
-            # Assuming ~30fps, 6s window = 180 frames. We keep trimming it roughly.
-            max_frames = settings.VIDEO_WINDOW_SECONDS * settings.VIDEO_FPS
-            if len(frame_buffer) > max_frames:
-                frame_buffer = frame_buffer[-max_frames:]
-
-            # Process every PROCESS_INTERVAL_SECONDS
-            if current_time - last_process_time >= settings.PROCESS_INTERVAL_SECONDS:
-                last_process_time = current_time
-                
+            elapsed = current_time - segment_start_time
+            
+            # Process every PROCESS_INTERVAL_SECONDS (non-overlapping segments)
+            if elapsed >= settings.PROCESS_INTERVAL_SECONDS:
                 # Copy the buffer to process
                 process_frames = list(frame_buffer)
+                # Clear buffer for the next segment
+                frame_buffer.clear()
                 
-                # Run YOLO tracking & cropping
-                cropped_videos = video_processor.process_window(process_frames, camera_id)
+                segment_end_time = current_time
+                seg_start_sec = segment_start_time - stream_start_time
+                seg_end_sec = segment_end_time - stream_start_time
                 
-                # Send to 3rd party API and return results to UI
-                for cv in cropped_videos:
-                    person_id = cv["person_id"]
-                    video_path = cv["video_path"]
-                    bbox = cv["bbox"]
+                # Cập nhật thời gian bắt đầu cho segment tiếp theo
+                segment_start_time = current_time
+                
+                if not process_frames:
+                    continue
                     
-                    # Call AI Client
-                    result = ai_client.predict_video(
-                        video_path=video_path,
-                        person_id=person_id,
-                        camera_id=camera_id,
-                        sensitivity=sensitivity
+                print(f"DEBUG: Processing segment with {len(process_frames)} frames")
+                with open("debug_frames.log", "a") as f:
+                    f.write(f"Segment processed with {len(process_frames)} frames\n")
+                    
+                asyncio.create_task(
+                    process_segment_task(
+                        process_frames, stream_id, sequence_number,
+                        seg_start_sec, seg_end_sec, camera_id, sensitivity, websocket
                     )
-                    
-                    # Merge bounding box to result for UI drawing
-                    if bbox:
-                        result["bounding_box"] = bbox
-                        
-                    # Send result back to UI
-                    await manager.send_personal_message(result, websocket)
+                )
+                
+                # Tăng sequence
+                sequence_number += 1
                     
     except WebSocketDisconnect:
         manager.disconnect(websocket)
     except Exception as e:
         manager.disconnect(websocket)
         print(f"Error: {e}")
+

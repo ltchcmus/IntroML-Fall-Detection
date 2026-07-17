@@ -30,7 +30,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (result && result.fall_detected) {
+    if (result && result.people && result.people.some((p: any) => p.fall_detected)) {
       Animated.sequence([
         Animated.timing(alertAnim, { toValue: 1, duration: 300, useNativeDriver: true }),
         Animated.delay(2000),
@@ -42,7 +42,7 @@ export default function App() {
   const startStreaming = () => {
     if (isStreaming) return;
     
-    const wsUrl = `ws://${ipAddress}:8000/ws/stream?camera_id=cam_01&sensitivity=${sensitivity}`;
+    const wsUrl = `ws://${ipAddress}:8888/ws/stream?camera_id=cam_01&sensitivity=${sensitivity}`;
     const ws = new WebSocket(wsUrl);
     
     ws.onopen = () => {
@@ -187,27 +187,6 @@ export default function App() {
             facing="back"
             ref={cameraRef}
           />
-          
-          {/* Enhanced Bounding Box */}
-          {result && result.bounding_box && (
-            <View style={[
-              styles.boundingBox, 
-              { 
-                borderColor: result.fall_detected ? '#FF3B30' : '#34C759',
-                left: '20%', 
-                top: '20%',
-                width: '60%',
-                height: '60%'
-              }
-            ]}>
-              <BlurView intensity={80} tint={result.fall_detected ? "dark" : "light"} style={[styles.boxLabel, { backgroundColor: result.fall_detected ? 'rgba(255, 59, 48, 0.8)' : 'rgba(52, 199, 89, 0.8)' }]}>
-                <Text style={styles.boxLabelText}>{result.person_id}</Text>
-                {result.timestamp && (
-                  <Text style={styles.boxTimeText}>{new Date(result.timestamp).toLocaleTimeString()}</Text>
-                )}
-              </BlurView>
-            </View>
-          )}
 
           {/* Animated Fall Alert */}
           <Animated.View style={[
@@ -225,8 +204,10 @@ export default function App() {
             <BlurView intensity={70} tint="dark" style={styles.alertBlur}>
               <Text style={styles.alertIcon}>🚨</Text>
               <Text style={styles.alertText}>FALL DETECTED</Text>
-              {result && (
-                <Text style={styles.alertSubText}>Confidence: {(result.fall_probability * 100).toFixed(1)}%</Text>
+              {result && result.people && (
+                <Text style={styles.alertSubText}>
+                  Confidence: {(Math.max(...result.people.filter((p: any) => p.fall_detected).map((p: any) => p.fall_probability)) * 100).toFixed(1)}%
+                </Text>
               )}
             </BlurView>
           </Animated.View>
