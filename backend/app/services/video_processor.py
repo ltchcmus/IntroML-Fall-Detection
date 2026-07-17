@@ -1,67 +1,55 @@
 import cv2
 import os
 import tempfile
-from .human_tracker import HumanTracker
 from ..core.config import settings
 
 class VideoProcessor:
     def __init__(self):
-        self.tracker = HumanTracker() if settings.ENABLE_HUMAN_CROP else None
+        pass
         
-    def frames_to_mp4(self, frames, fps, output_path, resolution=(640, 640)):
+    def frames_to_mp4(self, frames, fps, output_path, max_edge=640):
         if not frames:
             return False
             
-        fourcc = cv2.VideoWriter_fourcc(*'mp4v') # using mp4v instead of H264 because of opencv build limitations usually. In production, 'avc1' or x264 via ffmpeg is better.
-        out = cv2.VideoWriter(output_path, fourcc, fps, resolution)
+        # Tính toán kích thước mới giữ nguyên aspect ratio
+        h, w = frames[0].shape[:2]
+        if max(h, w) > max_edge:
+            scale = max_edge / float(max(h, w))
+            new_w, new_h = int(w * scale), int(h * scale)
+            # Yêu cầu kích thước phải là số chẵn cho x264/mp4v codec
+            new_w = new_w if new_w % 2 == 0 else new_w - 1
+            new_h = new_h if new_h % 2 == 0 else new_h - 1
+        else:
+            new_w, new_h = w, h
+            new_w = new_w if new_w % 2 == 0 else new_w - 1
+            new_h = new_h if new_h % 2 == 0 else new_h - 1
+            
+        fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+        out = cv2.VideoWriter(output_path, fourcc, fps, (new_w, new_h))
+        
         for frame in frames:
-            # frame is expected to be resized already or we resize it here
-            if frame.shape[:2] != (resolution[1], resolution[0]):
-                frame = cv2.resize(frame, resolution)
+            if frame.shape[:2] != (new_h, new_w):
+                frame = cv2.resize(frame, (new_w, new_h))
             out.write(frame)
+            
         out.release()
         return True
 
-    def process_window(self, frames, camera_id="cam_01"):
+    def create_segment(self, frames):
         """
-        Process a 6s window of frames.
-        Returns a list of dicts: {"person_id": str, "video_path": str, "bbox": [x1, y1, x2, y2]}
+        Gộp frames thành 1 segment video duy nhất, nén lại sao cho cạnh lớn nhất = 640.
+        Trả về đường dẫn tới file mp4.
         """
         if not frames:
-            return []
+            return None
 
-        resolution = (settings.VIDEO_RESOLUTION_WIDTH, settings.VIDEO_RESOLUTION_HEIGHT)
-        results = []
+        fd, temp_path = tempfile.mkstemp(suffix=".mp4")
+        os.close(fd)
+        
+        success = self.frames_to_mp4(frames, settings.VIDEO_FPS, temp_path, max_edge=settings.VIDEO_RESOLUTION_MAX_EDGE)
+        
+        if success:
+            return temp_path
+        
+        return None
 
-        if settings.ENABLE_HUMAN_CROP and self.tracker:
-            # 1. Track humans
-            max_boxes = self.tracker.process_frames(frames)
-            
-            # 2. For each person, crop and save
-            for pid, bbox in max_boxes.items():
-                cropped_frames = self.tracker.crop_video_for_person(frames, bbox, target_size=resolution)
-                
-                if cropped_frames:
-                    fd, temp_path = tempfile.mkstemp(suffix=".mp4")
-                    os.close(fd)
-                    
-                    success = self.frames_to_mp4(cropped_frames, settings.VIDEO_FPS, temp_path, resolution=resolution)
-                    if success:
-                        results.append({
-                            "person_id": pid,
-                            "video_path": temp_path,
-                            "bbox": bbox
-                        })
-        else:
-            # Just save the whole video as person_0
-            fd, temp_path = tempfile.mkstemp(suffix=".mp4")
-            os.close(fd)
-            success = self.frames_to_mp4(frames, settings.VIDEO_FPS, temp_path, resolution=resolution)
-            if success:
-                results.append({
-                    "person_id": "person_0",
-                    "video_path": temp_path,
-                    "bbox": None
-                })
-                
-        return results
