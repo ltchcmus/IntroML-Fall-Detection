@@ -47,3 +47,6 @@ example
 .venv/
 
 venv/
+
+ai-service/models/*
+!ai-service/models/.gitkeep
