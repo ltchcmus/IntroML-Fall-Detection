@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from fall_detection_ai.schemas import Sensitivity, TrackingBackend
+from fall_detection_ai.schemas import PoseRuntime, Sensitivity, TrackingBackend
 
 
 class Settings(BaseSettings):
@@ -14,16 +14,20 @@ class Settings(BaseSettings):
     api_host: str = "127.0.0.1"
     api_port: int = 8000
 
-    model_path: Path = Path("models/tcn_v1/best_model.pth")
-    model_architecture: Literal["bigru", "tcn"] = "tcn"
-    scaler_path: Path = Path("models/tcn_v1/feature_scaler.pkl")
-    feature_names_path: Path = Path("models/tcn_v1/feature_names.json")
+    model_path: Path = Path("models/bigru_v1/best_model.pth")
+    model_architecture: Literal["bigru", "tcn"] = "bigru"
+    scaler_path: Path = Path("models/bigru_v1/feature_scaler.pkl")
+    feature_names_path: Path = Path("models/bigru_v1/feature_names.json")
     pose_model_path: Path = Path("models/yolov8n-pose.pt")
     pose_model_asset: str = "yolov8n-pose.pt"
     pose_model_auto_download: bool = True
+    pose_runtime: PoseRuntime = "openvino"
+    pose_openvino_model_path: Path = Path("models/yolov8n-pose_openvino_model")
+    pose_openvino_auto_export: bool = True
+    pose_openvino_device: str = "CPU"
     inference_device: str = "cpu"
 
-    pose_input_size: int = Field(default=320, ge=32)
+    pose_input_size: int = Field(default=640, ge=32)
     pose_confidence_threshold: float = Field(default=0.3, ge=0.0, le=1.0)
     pose_iou_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
     keypoint_confidence_threshold: float = Field(default=0.2, ge=0.0, le=1.0)

@@ -12,9 +12,13 @@ export default function App() {
   
   const insets = useSafeAreaInsets();
 
-  // IP configuration
+  // IP and Camera configuration
   const defaultIp = process.env.EXPO_PUBLIC_BACKEND_IP || '192.168.1.100';
   const [ipAddress, setIpAddress] = useState(defaultIp);
+  
+  // Calculate capture interval from target FPS (default 10 FPS)
+  const targetFps = parseInt(process.env.EXPO_PUBLIC_CAMERA_FPS || '10', 10);
+  const captureIntervalMs = Math.floor(1000 / targetFps);
   
   const [showSettings, setShowSettings] = useState(false);
   
@@ -87,7 +91,7 @@ export default function App() {
         }
         
         if (isCapturingRef.current) {
-          setTimeout(captureFrame, 100);
+          setTimeout(captureFrame, captureIntervalMs);
         }
       };
       

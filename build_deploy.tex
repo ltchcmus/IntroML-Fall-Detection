@@ -1,0 +1,77 @@
+% ==========================================================================
+% build_deploy.tex
+% --------------------------------------------------------------------------
+% CHƯƠNG: XÂY DỰNG VÀ TRIỂN KHAI ỨNG DỤNG
+% ==========================================================================
+
+\section{Xây dựng và Triển khai Ứng dụng}\label{chap:trienkhai}
+
+Chương này trình bày chi tiết quá trình đóng gói và tích hợp mô hình học máy Fall Detection vào một hệ thống phần mềm hoàn chỉnh. Hệ thống được triển khai theo kiến trúc microservice, đảm bảo tính mở rộng, tốc độ xử lý thời gian thực và trải nghiệm người dùng xuyên suốt từ thiết bị di động đến máy chủ xử lý AI.
+
+% --------------------------------------------------------------------------
+\subsection{Kiến trúc Hệ thống}\label{sec:kientruc-hethong}
+
+Kiến trúc tổng thể của hệ thống bao gồm ba thành phần chính hoạt động song song và giao tiếp với nhau thông qua mạng nội bộ (LAN). Mỗi thành phần đảm nhiệm một vai trò riêng biệt, giúp giảm thiểu độ trễ và phân tải tính toán hợp lý.
+
+\begin{figure}[H]
+    \centering
+    % TODO: Thay file ảnh khi có
+    \includegraphics[width=0.85\textwidth]{images/kientruc_hethong.png}
+    \caption{Kiến trúc tổng thể hệ thống Fall Detection.}
+    \label{fig:kientruc-hethong}
+\end{figure}
+
+Chức năng và công nghệ sử dụng của từng thành phần được tóm tắt trong Bảng~\ref{tab:components}:
+
+\begin{table}[H]
+\centering
+\caption{Các thành phần cốt lõi của hệ thống Fall Detection}
+\label{tab:components}
+\begin{tabular}{|p{3cm}|p{4cm}|p{7cm}|}
+\hline
+\textbf{Thành phần} & \textbf{Công nghệ} & \textbf{Chức năng} \\
+\hline
+Mobile App (UI)     & Expo / React Native (TypeScript) & Thu nhận video từ camera điện thoại, truyền frame qua WebSocket và hiển thị cảnh báo tức thời. \\
+\hline
+Backend Web         & FastAPI (Python), SQLite & Đóng gói frame thành segment H.264, gọi AI Service, lưu trữ log và định tuyến dữ liệu. \\
+\hline
+AI Service          & FastAPI (Python), PyTorch, Ultralytics YOLO & Chạy YOLO Pose Estimation, gán nhãn ByteTrack, tính toán đặc trưng và suy luận mô hình BiGRU. \\
+\hline
+\end{tabular}
+\end{table}
+
+\textbf{Luồng xử lý thời gian thực:}
+\begin{enumerate}
+    \item \textbf{Khởi tạo luồng (Mobile App)}: Điện thoại liên tục chụp frame ($\sim$10 fps), mã hóa Base64 và truyền tới Backend Web qua kết nối WebSocket hai chiều.
+    \item \textbf{Gom cụm dữ liệu (Backend Web)}: Backend gom các frame vào bộ đệm (mặc định mỗi 2 giây tạo thành một segment), đóng gói thành file \texttt{.mp4} và gửi qua AI Service (HTTP POST) kèm metadata.
+    \item \textbf{Trích xuất và suy luận (AI Service)}: AI Service dùng \textbf{YOLOv8n-pose} và thuật toán \textbf{ByteTrack} để theo dõi bộ xương (skeleton) của tất cả mọi người trong khung hình. Sau đó, hệ thống trích xuất 101 dynamic features và đưa vào mô hình \textbf{BiGRU} dự đoán xác suất té ngã cho từng cá nhân.
+    \item \textbf{Phản hồi cảnh báo}: Kết quả được Backend Web lưu vào cơ sở dữ liệu SQLite và trả ngay về điện thoại để kích hoạt hiệu ứng "FALL DETECTED" đỏ rực trên màn hình.
+\end{enumerate}
+
+Để đảm bảo tính đúng đắn trên môi trường sản xuất (production), mô hình học máy được đóng gói đồng bộ thành 3 file: trọng số mạng nơ-ron (\texttt{.pth}), bộ chuẩn hóa scikit-learn (\texttt{feature\_scaler.pkl}) và file định dạng đặc trưng (\texttt{feature\_names.json}).
+
+% --------------------------------------------------------------------------
+\subsection{Giao diện và Chức năng}\label{sec:giaodien-chucnang}
+
+Giao diện ứng dụng di động được thiết kế theo phong cách glassmorphism hiện đại, tập trung vào tính năng giám sát trực quan mà không gây rối mắt:
+
+\begin{itemize}
+    \item \textbf{Giám sát đa mục tiêu}: Camera xử lý trực tiếp nhiều người trong cùng khung hình (multi-person tracking), không bị giới hạn bởi số lượng người.
+    \item \textbf{Cảnh báo tức thời}: Khi phát hiện sự cố té ngã, màn hình kích hoạt animation rung lắc, viền đỏ lan tỏa kèm thông báo khẩn cấp và mức độ tin cậy (confidence score) của AI.
+    \item \textbf{Tùy chỉnh linh hoạt (Settings)}: Người dùng có thể cấu hình địa chỉ IP máy chủ Backend trực tiếp trên UI và tinh chỉnh độ nhạy (Sensitivity) ở 3 mức: Low (Ngưỡng 0.75), Medium (Ngưỡng 0.50), và High (Ngưỡng 0.35) để cân bằng giữa độ chính xác và tỷ lệ cảnh báo nhầm.
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    % TODO: Chèn ảnh screenshot ứng dụng thật
+    \includegraphics[width=0.75\textwidth]{images/screenshot_ungdung.png}
+    \caption{Màn hình giám sát (trái) và hiệu ứng cảnh báo té ngã (phải).}
+    \label{fig:screenshot-ungdung}
+\end{figure}
+
+% --------------------------------------------------------------------------
+\subsection{Triển khai}\label{sec:trienkhai-nentang}
+
+Hệ thống được thiết kế để triển khai cục bộ (Local Deployment) trong mạng LAN (Local Area Network). Phương pháp này giúp tối ưu hóa độ trễ xử lý (thường chỉ mất chưa tới 1 giây từ lúc ngã đến khi có cảnh báo) và đảm bảo tính bảo mật dữ liệu riêng tư từ camera giám sát.
+
+Thay vì cài đặt thủ công từng thư viện và quản lý môi trường ảo phức tạp, ứng dụng ứng dụng hoàn toàn công nghệ \textbf{Docker containerization}. Thông qua \textbf{Docker Compose}, toàn bộ cấu hình mạng, cổng kết nối (Port 8000 cho Backend Web, Port 8001 cho AI Service) và các thư viện hệ thống cần thiết (như OpenCV, PyTorch) đều được tự động hóa hoàn toàn. Phương pháp này đảm bảo hệ thống có thể chạy trơn tru trên mọi máy tính cá nhân hoặc máy chủ nhỏ (Edge Computing) chỉ với một lệnh duy nhất. Hướng dẫn cài đặt và thiết lập môi trường chi tiết được đính kèm trong tài liệu lưu trữ mã nguồn của dự án.
