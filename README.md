@@ -2,7 +2,7 @@
 
 Hệ thống phát hiện té ngã (Fall Detection) ứng dụng Deep Learning, bao gồm xử lý thời gian thực qua luồng video từ camera điện thoại. Kiến trúc hệ thống được chia làm 3 thành phần chính hoạt động theo mô hình Microservice.
 
-## 📁 Cấu trúc Dự án
+## Cấu trúc Dự án
 
 - `ai-service/`: Chịu trách nhiệm phân tích video, trích xuất khung xương (YOLOv8n-pose & ByteTrack) và suy luận phát hiện té ngã bằng mô hình học máy (BiGRU/TCN). Chạy tại port `8001`.
 - `backend/`: Đóng vai trò là cầu nối, tiếp nhận luồng video (frames) từ điện thoại qua WebSocket, đóng gói thành segment, gửi sang AI Service, lưu trữ lịch sử (SQLite) và trả kết quả. Chạy tại port `8000`.
@@ -11,7 +11,7 @@ Hệ thống phát hiện té ngã (Fall Detection) ứng dụng Deep Learning, 
 
 ---
 
-## 🚀 Hướng dẫn Cài đặt & Khởi chạy
+## Hướng dẫn Cài đặt & Khởi chạy
 
 Bạn có thể chạy dự án bằng **Docker Compose** (Khuyên dùng) hoặc **Chạy thủ công bằng Virtual Environment (venv)**.
 
@@ -91,7 +91,7 @@ Nếu bạn muốn tùy chỉnh code Python, bạn cần khởi chạy từng d�
 
 ---
 
-## 📱 Khởi chạy Ứng dụng Di động (Mobile UI)
+## Khởi chạy Ứng dụng Di động (Mobile UI)
 
 Sau khi Backend đã chạy (bằng Docker hoặc Venv), bạn cần khởi động ứng dụng UI trên điện thoại.
 
@@ -116,7 +116,7 @@ Sau khi Backend đã chạy (bằng Docker hoặc Venv), bạn cần khởi đ�
 6. Tải ứng dụng **Expo Go** trên App Store (iOS) hoặc Google Play (Android).
 7. Mở camera điện thoại quét mã QR hiện ra trên terminal để bắt đầu trải nghiệm!
 
-## 🧪 Các câu lệnh Health Check
+## Các câu lệnh Health Check
 
 Kiểm tra xem hệ thống đã hoạt động chính xác chưa bằng cách dán các URL sau vào trình duyệt:
 
