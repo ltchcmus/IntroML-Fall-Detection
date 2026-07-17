@@ -91,6 +91,15 @@ Nếu bạn muốn tùy chỉnh code Python, bạn cần khởi chạy từng d�
 
 ---
 
+## Hướng dẫn thêm file model cho AI Service
+
+1. Truy cập link Google Drive: [BigRU Model](https://drive.google.com/drive/folders/158QR19vCbM0YDcaJwY8gZKwNL1sf1HlO)
+2. Download 2 file `best_model.pth` và `feature_scaler.pkl`
+3. Copy 2 file trên vào thư mục `ai-service/models/bigru_v1/`
+
+---
+
+
 ## Khởi chạy Ứng dụng Di động (Mobile UI)
 
 Sau khi Backend đã chạy (bằng Docker hoặc Venv), bạn cần khởi động ứng dụng UI trên điện thoại.

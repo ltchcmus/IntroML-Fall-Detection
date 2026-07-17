@@ -1,12 +1,6 @@
 import cv2
 import os
 import tempfile
-from .human_tracker import HumanTracker
-from ..core.config import settings
-
-import cv2
-import os
-import tempfile
 from ..core.config import settings
 
 class VideoProcessor:

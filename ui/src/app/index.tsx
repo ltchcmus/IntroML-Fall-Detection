@@ -63,7 +63,7 @@ export default function App() {
   const startStreaming = () => {
     if (isStreaming) return;
     
-    const wsUrl = `ws://${ipAddress}:8888/ws/stream?camera_id=cam_01&sensitivity=${sensitivity}`;
+    const wsUrl = `ws://${ipAddress}:8000/ws/stream?camera_id=cam_01&sensitivity=${sensitivity}`;
     const ws = new WebSocket(wsUrl);
     
     ws.onopen = () => {

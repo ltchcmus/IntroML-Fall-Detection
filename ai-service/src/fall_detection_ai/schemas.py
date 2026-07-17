@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 
 Sensitivity = Literal["low", "medium", "high"]
 TrackingBackend = Literal["custom", "bytetrack"]
+PoseRuntime = Literal["pytorch", "openvino"]
 PredictionLabel = Literal["non_fall", "fall"]
 StreamResetReason = Literal["new_stream", "stream_changed", "gap_exceeded"]
 

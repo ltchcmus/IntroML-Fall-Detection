@@ -126,8 +126,9 @@ async def websocket_stream(websocket: WebSocket, camera_id: str = "cam_01", sens
                 # Tăng sequence
                 sequence_number += 1
                     
-    except WebSocketDisconnect:
+    except WebSocketDisconnect as e:
         manager.disconnect(websocket)
+        print(f"WebSocketDisconnect: {e.code}")
     except Exception as e:
         manager.disconnect(websocket)
         print(f"Error: {e}")

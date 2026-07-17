@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     api_port: int = 8000
 
     model_path: Path = Path("models/bigru_v1/best_model.pth")
-    model_architecture: Literal["bigru", "tcn"] = "bigru"
+    model_architecture: Literal["bigru", "tcn"] = "tcn"
     scaler_path: Path = Path("models/bigru_v1/feature_scaler.pkl")
     feature_names_path: Path = Path("models/bigru_v1/feature_names.json")
     pose_model_path: Path = Path("models/yolov8n-pose.pt")
