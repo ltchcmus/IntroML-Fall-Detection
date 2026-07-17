@@ -48,5 +48,5 @@ example
 
 venv/
 
-ai-service/models/*
-!ai-service/models/.gitkeep
+ai-service/models/bigru_v1/*
+!ai-service/models/bigru_v1/.gitkeep
