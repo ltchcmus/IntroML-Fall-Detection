@@ -50,3 +50,7 @@ venv/
 
 ai-service/models/bigru_v1/*
 !ai-service/models/bigru_v1/.gitkeep
+
+*.log
+debug_last_segment.mp4
+*.db
