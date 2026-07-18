@@ -13,6 +13,7 @@ from fall_detection_ai.preprocessing.features import (
     extract_dynamic_features,
     interpolate_low_confidence,
 )
+from fall_detection_ai.preprocessing.fall_rules import assess_fall_motion, assess_pose_quality
 from fall_detection_ai.preprocessing.normalization import body_normalize
 from fall_detection_ai.preprocessing.sampling import SamplingConfig, sample_sequence
 from fall_detection_ai.schemas import (
@@ -115,6 +116,30 @@ class FallDetectionPipeline:
             return None
 
         preprocessing_started = perf_counter()
+        if self.settings.pose_quality_gate_enabled:
+            quality = assess_pose_quality(
+                track.confidence,
+                confidence_threshold=self.settings.keypoint_confidence_threshold,
+                min_torso_visible_ratio=self.settings.pose_quality_min_torso_visible_ratio,
+                min_median_visible_keypoints=(
+                    self.settings.pose_quality_min_median_visible_keypoints
+                ),
+            )
+            if not quality.sufficient:
+                preprocessing_ms = (perf_counter() - preprocessing_started) * 1000.0
+                return PersonPrediction(
+                    track_id=track.track_id,
+                    first_seen_seconds=float(track.timestamps_seconds[0]),
+                    last_seen_seconds=float(track.timestamps_seconds[-1]),
+                    observed_frames=track.observed_frames,
+                    selected_frame_indices=[],
+                    prediction="non_fall",
+                    fall_probability=0.0,
+                    fall_detected=False,
+                    preprocessing_ms=preprocessing_ms,
+                    model_inference_ms=0.0,
+                )
+
         filled_xy = interpolate_low_confidence(
             track.xy,
             track.confidence,
@@ -151,6 +176,29 @@ class FallDetectionPipeline:
         )
         model_inference_ms = (perf_counter() - inference_started) * 1000.0
         fall_detected = probability >= threshold
+        if fall_detected and self.settings.fall_confirmation_enabled:
+            motion = assess_fall_motion(
+                track.xy,
+                track.confidence,
+                track.timestamps_seconds,
+                confidence_threshold=self.settings.keypoint_confidence_threshold,
+                max_drop_duration_seconds=self.settings.fall_max_drop_duration_seconds,
+                min_center_drop_torso_lengths=self.settings.fall_min_center_drop_torso_lengths,
+                min_downward_speed_torso_lengths_per_second=(
+                    self.settings.fall_min_downward_speed_torso_lengths_per_second
+                ),
+                min_trunk_angle_change_degrees=(
+                    self.settings.fall_min_trunk_angle_change_degrees
+                ),
+                min_final_trunk_angle_degrees=(
+                    self.settings.fall_min_final_trunk_angle_degrees
+                ),
+                min_final_center_drop_torso_lengths=(
+                    self.settings.fall_min_final_center_drop_torso_lengths
+                ),
+                endpoint_window_ratio=self.settings.fall_endpoint_window_ratio,
+            )
+            fall_detected = motion.confirmed
         return PersonPrediction(
             track_id=track.track_id,
             first_seen_seconds=float(track.timestamps_seconds[0]),

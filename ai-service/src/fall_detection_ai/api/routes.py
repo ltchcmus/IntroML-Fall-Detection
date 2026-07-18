@@ -41,20 +41,29 @@ def health(pipeline: PipelineDependency) -> HealthResponse:
 @router.get("/api/v1/model", response_model=ModelInfoResponse, tags=["model"])
 def model_info(pipeline: PipelineDependency) -> ModelInfoResponse:
     metadata = pipeline.classifier.checkpoint_metadata
+    validation_score = metadata.get("best_val_f1_fall", metadata.get("best_val_f1"))
+    if validation_score is None:
+        validation_score = metadata.get("val_metrics", {}).get("f1_fall")
     return ModelInfoResponse(
         model_name="Fall Detection Model",
         model_version=settings.model_path.parent.name,
         architecture=settings.model_architecture,
         model_file=settings.model_path.name,
         pose_model_file=settings.pose_model_path.name,
-        scaler_file=settings.scaler_path.name,
-        feature_names_file=settings.feature_names_path.name,
+        scaler_file=(
+            getattr(pipeline.classifier, "scaler_source", None) or settings.scaler_path.name
+        ),
+        feature_names_file=(
+            settings.feature_names_path.name
+            if getattr(pipeline.classifier, "feature_names", None) is not None
+            else "generated:architecture_default"
+        ),
         classifier_loaded=pipeline.classifier.model_loaded,
         scaler_loaded=pipeline.classifier.scaler_loaded,
         pose_model_available=pipeline.tracking_service.pose_model_available,
         dynamic_feature_dim=pipeline.classifier.expected_feature_dim,
         checkpoint_best_epoch=metadata.get("best_epoch"),
-        checkpoint_validation_score=metadata.get("best_val_f1_fall", metadata.get("best_val_f1")),
+        checkpoint_validation_score=validation_score,
         classes=["non_fall", "fall"],
         skeleton_shape=[settings.target_frames, 17, 3],
         processing_fps=settings.processing_fps,

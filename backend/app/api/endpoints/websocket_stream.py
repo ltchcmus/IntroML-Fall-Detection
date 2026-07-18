@@ -7,7 +7,7 @@ import time
 import uuid
 import os
 import shutil
-from typing import List, Dict
+from typing import List
 from ...services.video_processor import VideoProcessor
 from ...services.ai_client import AIClient
 from ...core.config import settings
@@ -59,6 +59,7 @@ async def process_segment_task(process_frames, stream_id, sequence_number, seg_s
             await manager.send_personal_message(result, websocket)
     except Exception as e:
         print(f"Error in background task: {e}")
+
 
 @router.websocket("/ws/stream")
 async def websocket_stream(websocket: WebSocket, camera_id: str = "cam_01", sensitivity: str = "medium"):

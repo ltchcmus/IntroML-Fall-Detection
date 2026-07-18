@@ -46,8 +46,10 @@ class FakeClassifier:
     def __init__(self, probabilities: list[float]) -> None:
         self.probabilities = iter(probabilities)
         self.last_features = None
+        self.calls = 0
 
     def predict_probability(self, skeleton, dynamic_features) -> float:
+        self.calls += 1
         assert skeleton.shape == (32, 17, 3)
         assert "motion_mean" in dynamic_features
         self.last_features = dynamic_features
@@ -70,6 +72,31 @@ def _track(track_id: int, x_offset: float) -> PoseTrack:
     )
 
 
+def _fall_track(track_id: int, x_offset: float = 0.0) -> PoseTrack:
+    frames = 45
+    xy = np.zeros((frames, 17, 2), dtype=np.float32)
+    for index in range(frames):
+        progress = float(np.clip((index - 10) / 15.0, 0.0, 1.0))
+        angle = np.radians(70.0 * progress)
+        center = np.array([0.5 + x_offset, 0.35 + 0.25 * progress], dtype=np.float32)
+        trunk = np.array([np.sin(angle), -np.cos(angle)], dtype=np.float32) * 0.20
+        shoulder_center = center + trunk / 2.0
+        hip_center = center - trunk / 2.0
+        xy[index] = center
+        xy[index, 5] = shoulder_center + np.array([-0.04, 0.0], dtype=np.float32)
+        xy[index, 6] = shoulder_center + np.array([0.04, 0.0], dtype=np.float32)
+        xy[index, 11] = hip_center + np.array([-0.04, 0.0], dtype=np.float32)
+        xy[index, 12] = hip_center + np.array([0.04, 0.0], dtype=np.float32)
+    return PoseTrack(
+        track_id=track_id,
+        source_frame_indices=np.arange(frames, dtype=np.int32),
+        timestamps_seconds=np.arange(frames, dtype=np.float32) / 30.0,
+        xy=xy,
+        confidence=np.full((frames, 17), 0.9, dtype=np.float32),
+        observed=np.ones(frames, dtype=bool),
+    )
+
+
 def test_pipeline_returns_independent_prediction_per_person() -> None:
     config = Settings(
         _env_file=None,
@@ -78,7 +105,7 @@ def test_pipeline_returns_independent_prediction_per_person() -> None:
         processing_fps=30.0,
     )
     pipeline = FallDetectionPipeline(
-        FakeTrackingService([_track(1, 0.0), _track(2, 0.2)]),
+        FakeTrackingService([_fall_track(1), _track(2, 0.2)]),
         FakeClassifier([0.8, 0.2]),
         config,
     )
@@ -116,3 +143,38 @@ def test_prediction_uses_track_timestamp_fps_instead_of_config_default() -> None
     pipeline.predict_video(b"video", filename="10fps.mp4", sensitivity="medium")
 
     assert classifier.last_features["assumed_fps"] == pytest.approx(10.0)
+
+
+def test_face_only_track_is_returned_as_non_fall_without_model_inference() -> None:
+    track = _track(1, 0.0)
+    track.confidence[:] = 0.0
+    track.confidence[:, :5] = 0.9
+    classifier = FakeClassifier([])
+    config = Settings(_env_file=None, minimum_track_frames=8, target_frames=32)
+    pipeline = FallDetectionPipeline(FakeTrackingService([track]), classifier, config)
+
+    response = pipeline.predict_video(b"video", filename="face-only.mp4", sensitivity="medium")
+
+    assert response.people_analyzed == 1
+    assert response.fall_detected is False
+    assert response.people[0].prediction == "non_fall"
+    assert response.people[0].fall_probability == 0.0
+    assert response.people[0].selected_frame_indices == []
+    assert classifier.calls == 0
+
+
+def test_high_model_probability_without_fall_motion_is_non_fall() -> None:
+    classifier = FakeClassifier([0.99])
+    config = Settings(_env_file=None, minimum_track_frames=8, target_frames=32)
+    pipeline = FallDetectionPipeline(
+        FakeTrackingService([_track(1, 0.0)]),
+        classifier,
+        config,
+    )
+
+    response = pipeline.predict_video(b"video", filename="standing.mp4", sensitivity="medium")
+
+    assert response.fall_detected is False
+    assert response.people[0].prediction == "non_fall"
+    assert response.people[0].fall_probability == 0.99
+    assert classifier.calls == 1

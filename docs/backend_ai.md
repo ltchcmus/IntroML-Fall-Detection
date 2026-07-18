@@ -49,7 +49,7 @@ Video hoặc segment upload
   -> Body normalization
   -> Dynamic features từ toàn timeline của người đó
   -> StandardScaler
-  -> TCN hai nhánh
+  -> Classifier hai nhánh (TCN, BiGRU hoặc ST-GCN)
   -> Xác suất fall và threshold theo sensitivity
 ```
 
@@ -130,36 +130,40 @@ Tensor cuối có shape `(32, 17, 3)` gồm `x_body`, `y_body`, `confidence`.
 
 Dynamic features được tính trên toàn timeline gần nhất của từng người trước sampling 32 frame. FPS được suy ra từ timestamp thật của track thay vì lấy cứng từ `PROCESSING_FPS`; cờ `USE_FPS_FOR_DERIVATIVES` vẫn giữ đúng contract lúc train. Các nhóm chính gồm motion, velocity, acceleration, body center, trunk angle, bbox/aspect ratio, confidence, missing rate và jitter.
 
-TCN active nhận đúng 101 chiều theo cache dùng trong `train.py`:
+TCN nhận đúng 101 chiều theo cache dùng trong `train.py`:
 
 1. `num_frames_source`.
 2. `assumed_fps`.
 3. `use_fps_for_derivatives`.
 4. 98 feature còn lại theo thứ tự alphabet, bỏ `assumed_fps` trùng trong vector dynamic.
 
+BiGRU và ST-GCN nhận 99 dynamic feature theo thứ tự alphabet. Checkpoint ST-GCN lưu
+`feature_scaler_mean` và `feature_scaler_scale` ngay trong `best_model.pth`; runtime ưu tiên
+scaler nhúng này để checkpoint và scaler không bị ghép nhầm phiên bản.
+
 Loader kiểm tra số chiều trước scaler/model. Nếu schema thay đổi, API trả `FEATURE_SCHEMA_MISMATCH` thay vì âm thầm dự đoán sai.
 
 ## 6. Model và artifacts
 
-### 6.1 Model active
+### 6.1 Model được hỗ trợ
 
-Model active mặc định là TCN v1 từ code train `ignore_references/train.py`:
+Runtime hỗ trợ `bigru`, `tcn` và `stgcn`. Model active được chọn bằng `MODEL_ARCHITECTURE`
+và `MODEL_PATH`. Ví dụ dùng ST-GCN:
 
 ```text
-MODEL_ARCHITECTURE=tcn
-MODEL_PATH=models/tcn_v1/best_model.pth
-SCALER_PATH=models/tcn_v1/feature_scaler.pkl
+MODEL_ARCHITECTURE=stgcn
+MODEL_PATH=models/stgcn_v1/best_model.pth
 ```
 
-Checkpoint thực tế:
+ST-GCN v1:
 
-- Dynamic feature dimension: `101`.
-- Skeleton input: `(32, 17, 3)`, reshape thành 51 kênh theo thời gian.
-- TCN channels: `[64, 128, 128]`.
-- Dilation: `[1, 2, 4]`.
-- Dynamic encoder: `101 -> 64 -> 64`.
-- Fusion: `128 + 64 = 192`.
-- Classifier: `192 -> 128 -> 2`.
+- Dynamic feature dimension: `99`, scaler nằm trong checkpoint.
+- Skeleton input: `(32, 17, 3)`, chuyển thành `(3, 32, 17)` trong model.
+- ST-GCN channels: `[64, 64, 128]`, graph COCO-17 chuẩn hóa đối xứng.
+- Skeleton embedding: `128`.
+- Dynamic encoder: `99 -> 128 -> 128`.
+- Fusion: `128 + 128 = 256`.
+- Classifier: `256 -> 128 -> 2`.
 - Output: hai logits `[non_fall, fall]`; inference dùng softmax và lấy lớp `fall`.
 
 ### 6.2 Artifacts hiện có
@@ -176,7 +180,8 @@ models/
     `-- best_model.pth
 ```
 
-Runtime hiện hỗ trợ load `tcn` và `bigru`. `stgcn_v1` chưa có runtime model adapter và scaler nằm trong checkpoint thay vì file riêng, nên chưa được chọn qua cấu hình.
+Runtime hỗ trợ load `tcn`, `bigru` và `stgcn`. Với `stgcn_v1`, scaler 99 chiều được
+đọc trực tiếp từ checkpoint thay vì yêu cầu file riêng.
 
 Pose model là artifact độc lập tại `models/yolov8n-pose.pt`. Mặc định `POSE_MODEL_AUTO_DOWNLOAD=true`: nếu file chưa tồn tại, adapter dùng downloader của Ultralytics để tải asset `yolov8n-pose.pt` ở lần inference pose đầu tiên. Có thể tắt cơ chế này cho môi trường production offline.
 
@@ -186,7 +191,7 @@ Pose model là artifact độc lập tại `models/yolov8n-pose.pt`. Mặc đị
 
 1. `ModelService` đọc scaler.
 2. Thử load checkpoint dạng TorchScript.
-3. Nếu là state-dict checkpoint, đọc `config`, feature dimension và dựng architecture.
+3. Nếu là state-dict checkpoint, đọc `config`, feature dimension, scaler nhúng nếu có và dựng architecture.
 4. Load state dict với `strict=True`.
 5. Chuyển model sang `INFERENCE_DEVICE` và gọi `eval()`.
 
@@ -204,7 +209,40 @@ Model trả một xác suất fall cho toàn timeline của từng track trong c
 | `medium` | 0.50 | Mặc định |
 | `high` | 0.35 | Ưu tiên recall, có thể tăng false positive |
 
-Một người là fall nếu xác suất của track vượt threshold. Video là fall nếu ít nhất một người là fall.
+Một người chỉ là fall nếu xác suất của track vượt threshold và đồng thời qua quality gate cùng
+fall-motion confirmation. Video là fall nếu ít nhất một người có `fall_detected=true`.
+
+### 7.1 Pose quality gate
+
+Track thiếu keypoint được trả về `non_fall` với `fall_probability=0` và không gọi classifier.
+Các điều kiện mặc định:
+
+| Điều kiện | Ngưỡng |
+| --- | ---: |
+| Frame có ít nhất một vai và một hông | `>= 40%` timeline |
+| Trung vị số keypoint có confidence `>= 0.20` | `>= 6/17` |
+
+### 7.2 Fall-motion confirmation
+
+Khi xác suất model đã vượt sensitivity threshold, chuyển động phải có hạ tâm nhanh, đổi góc
+thân và kết thúc thấp hoặc ngang:
+
+| Điều kiện | Ngưỡng mặc định |
+| --- | ---: |
+| Tâm cơ thể hạ trong một cặp thời điểm | `>= 0.45` chiều dài torso |
+| Thời gian cho độ hạ trên | `<= 2.00 giây` |
+| Vận tốc hạ tâm | `>= 0.35 torso/giây` |
+| Mức thay đổi góc thân | `>= 20 độ` |
+| Góc thân trung vị ở 25% frame cuối | `>= 40 độ` |
+| Tâm cuối thấp hơn baseline 25% frame đầu | `>= 0.25` chiều dài torso |
+
+Hai điều kiện cuối về tư thế được kết hợp bằng `OR`: chỉ cần góc thân đủ ngang hoặc tâm cuối
+đủ thấp. Các nhóm còn lại (hạ tâm, vận tốc và đổi góc) vẫn bắt buộc đồng thời đạt.
+
+Góc thân bằng `0 độ` khi thẳng đứng và tiến gần `90 độ` khi nằm ngang. Tọa độ tâm được
+chia cho median chiều dài vai-hông, nên rule ít phụ thuộc người đứng gần hay xa camera.
+`fall_probability` vẫn là xác suất gốc của model khi pose đủ chất lượng; `fall_detected`
+mới là kết luận cuối sau threshold và motion confirmation.
 
 ## 8. API contract
 
@@ -310,8 +348,9 @@ Toàn bộ cấu hình nằm trong `.env`; giá trị mẫu ở `.env.example`.
 
 | Biến | Mặc định | Mục đích |
 | --- | --- | --- |
-| `MODEL_PATH` | `models/tcn_v1/best_model.pth` | Checkpoint classifier active |
-| `SCALER_PATH` | `models/tcn_v1/feature_scaler.pkl` | Scaler tương ứng model |
+| `MODEL_PATH` | `models/bigru_v1/best_model.pth` | Checkpoint classifier active |
+| `MODEL_ARCHITECTURE` | `tcn` | Architecture: `bigru`, `tcn` hoặc `stgcn` |
+| `SCALER_PATH` | `models/bigru_v1/feature_scaler.pkl` | Scaler ngoài; ST-GCN ưu tiên scaler nhúng trong checkpoint |
 | `POSE_MODEL_PATH` | `models/yolov8n-pose.pt` | YOLO Pose weights |
 | `POSE_MODEL_AUTO_DOWNLOAD` | `true` | Tự tải weights từ Ultralytics khi thiếu |
 | `INFERENCE_DEVICE` | `cpu` | Device inference |
@@ -423,4 +462,4 @@ Nên kiểm tra bằng video có 3-4 người, người giao nhau, ra/vào frame
 - Đồng bộ sampler label-agnostic giữa lần train tiếp theo và inference.
 - Đánh giá sticky routing hoặc stream worker chuyên trách trước khi scale nhiều process/host.
 - Thêm persistent/distributed state nếu cần giữ tracking qua restart hoặc cân bằng tải tự do.
-- Chỉ triển khai ST-GCN sau khi có runtime architecture và xác nhận preprocessing/scaler.
+- Đánh giá A/B BiGRU, TCN và ST-GCN trên cùng video thực tế và cùng threshold.

@@ -2,7 +2,6 @@ import requests
 import os
 from ..core.config import settings
 from ..core.database import SessionLocal, PredictionLog, cleanup_db_if_needed
-from datetime import datetime
 
 class AIClient:
     def __init__(self):
@@ -25,7 +24,12 @@ class AIClient:
                     'segment_end_seconds': segment_end,
                     'sensitivity': sensitivity
                 }
-                response = requests.post(self.api_url, files=files, data=data, timeout=10)
+                response = requests.post(
+                    self.api_url,
+                    files=files,
+                    data=data,
+                    timeout=settings.AI_REQUEST_TIMEOUT_SECONDS,
+                )
                 response.raise_for_status()
                 
                 result = response.json()

@@ -54,3 +54,6 @@ ai-service/models/bigru_v1/*
 *.log
 debug_last_segment.mp4
 *.db
+
+tmp/*
+ai-service/models/stgcn_v1/*

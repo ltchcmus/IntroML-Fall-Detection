@@ -119,7 +119,8 @@ def test_model_info_exposes_pipeline_contract() -> None:
     assert response.status_code == 200
     payload = response.json()
     assert payload["skeleton_shape"] == [32, 17, 3]
-    assert payload["model_version"] == "tcn_v1"
+    assert payload["model_version"] == settings.model_path.parent.name
+    assert payload["architecture"] == settings.model_architecture
     assert payload["dynamic_feature_dim"] == 101
     assert payload["pose_input_size"] == settings.pose_input_size
     assert payload["sampling_strategy"] == "hybrid"

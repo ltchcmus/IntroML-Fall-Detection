@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     api_port: int = 8000
 
     model_path: Path = Path("models/bigru_v1/best_model.pth")
-    model_architecture: Literal["bigru", "tcn"] = "tcn"
+    model_architecture: Literal["bigru", "tcn", "stgcn"] = "tcn"
     scaler_path: Path = Path("models/bigru_v1/feature_scaler.pkl")
     feature_names_path: Path = Path("models/bigru_v1/feature_names.json")
     pose_model_path: Path = Path("models/yolov8n-pose.pt")
@@ -49,6 +49,18 @@ class Settings(BaseSettings):
     sampling_quality_weight: float = Field(default=0.45, ge=0.0)
     smoothing_window: int = Field(default=5, gt=0)
     use_fps_for_derivatives: bool = False
+
+    pose_quality_gate_enabled: bool = True
+    pose_quality_min_torso_visible_ratio: float = Field(default=0.40, ge=0.0, le=1.0)
+    pose_quality_min_median_visible_keypoints: int = Field(default=6, ge=1, le=17)
+    fall_confirmation_enabled: bool = True
+    fall_max_drop_duration_seconds: float = Field(default=2.00, gt=0.0)
+    fall_min_center_drop_torso_lengths: float = Field(default=0.45, gt=0.0)
+    fall_min_downward_speed_torso_lengths_per_second: float = Field(default=0.35, gt=0.0)
+    fall_min_trunk_angle_change_degrees: float = Field(default=20.0, ge=0.0, le=90.0)
+    fall_min_final_trunk_angle_degrees: float = Field(default=40.0, ge=0.0, le=90.0)
+    fall_min_final_center_drop_torso_lengths: float = Field(default=0.25, ge=0.0)
+    fall_endpoint_window_ratio: float = Field(default=0.25, gt=0.0, le=0.5)
 
     minimum_track_frames: int = Field(default=8, gt=0)
     max_upload_size_mb: int = Field(default=200, gt=0)

@@ -8,6 +8,7 @@ import numpy as np
 
 from fall_detection_ai.core.errors import AppError
 from fall_detection_ai.inference.bigru import build_bigru_model
+from fall_detection_ai.inference.stgcn import build_stgcn_model
 from fall_detection_ai.inference.tcn import build_tcn_model
 
 INFERENCE_METADATA_FEATURES = {
@@ -48,6 +49,7 @@ class ModelService:
         self.feature_names: list[str] | None = None
         self.expected_feature_dim: int | None = None
         self.checkpoint_metadata: dict[str, Any] = {}
+        self.scaler_source: str | None = None
         self._load_available_artifacts()
 
     @property
@@ -172,6 +174,7 @@ class ModelService:
                 self.scaler = persisted_scaler
             if hasattr(self.scaler, "n_features_in_"):
                 self.expected_feature_dim = int(self.scaler.n_features_in_)
+            self.scaler_source = self.scaler_path.name
 
         if not self.model_path.exists():
             return
@@ -191,14 +194,29 @@ class ModelService:
                     fallback=(len(self.feature_names) if self.feature_names else None),
                 )
                 self.expected_feature_dim = feature_dim
+                self._load_embedded_scaler(artifact, feature_dim)
                 self.checkpoint_metadata = {
-                    key: value for key, value in artifact.items() if key != "model_state_dict"
+                    key: value
+                    for key, value in artifact.items()
+                    if key
+                    not in {
+                        "model_state_dict",
+                        "state_dict",
+                        "feature_scaler_mean",
+                        "feature_scaler_scale",
+                    }
                 }
                 config = artifact.get("config", artifact.get("cfg", {}))
                 if self.architecture == "tcn":
                     model = build_tcn_model(feature_dim, config.get("model", config))
                 elif self.architecture == "bigru":
                     model = build_bigru_model(feature_dim, config)
+                elif self.architecture == "stgcn":
+                    stgcn_config = {
+                        **config,
+                        **artifact.get("selected_hyperparameters", {}),
+                    }
+                    model = build_stgcn_model(feature_dim, stgcn_config)
                 else:
                     raise ValueError(f"Unsupported architecture: {self.architecture}")
                 model.load_state_dict(state_dict, strict=True)
@@ -211,6 +229,35 @@ class ModelService:
                 f"Cannot load classifier artifact: {exc}",
                 status_code=500,
             ) from exc
+
+    def _load_embedded_scaler(self, artifact: Any, feature_dim: int) -> None:
+        if not isinstance(artifact, dict):
+            return
+        mean = artifact.get("feature_scaler_mean")
+        scale = artifact.get("feature_scaler_scale")
+        if mean is None and scale is None:
+            return
+        if mean is None or scale is None:
+            raise ValueError(
+                "Checkpoint must contain both feature_scaler_mean and feature_scaler_scale."
+            )
+
+        mean_array = np.asarray(mean, dtype=np.float32).reshape(-1)
+        scale_array = np.asarray(scale, dtype=np.float32).reshape(-1)
+        if mean_array.size != feature_dim or scale_array.size != feature_dim:
+            raise ValueError(
+                "Embedded feature scaler dimension does not match the model: "
+                f"mean={mean_array.size}, scale={scale_array.size}, model={feature_dim}."
+            )
+        if not np.isfinite(mean_array).all() or not np.isfinite(scale_array).all():
+            raise ValueError("Embedded feature scaler contains NaN or infinite values.")
+        if np.any(scale_array <= 0.0):
+            raise ValueError("Embedded feature scaler contains a non-positive scale value.")
+
+        # The scaler saved with the checkpoint is authoritative for that model.
+        self.scaler = _NumpyStandardScaler(mean_array, scale_array)
+        self.expected_feature_dim = feature_dim
+        self.scaler_source = f"{self.model_path.name}:embedded"
 
 
 def _extract_state_dict(artifact: Any) -> dict[str, Any]:
@@ -228,7 +275,13 @@ def _extract_state_dict(artifact: Any) -> dict[str, Any]:
 
 def _infer_feature_dim(state_dict: dict[str, Any], fallback: int | None) -> int:
     for key, value in state_dict.items():
-        if key.endswith(("feature_mlp.0.weight", "dynamic_encoder.net.0.weight")):
+        if key.endswith(
+            (
+                "feature_mlp.0.weight",
+                "dynamic_encoder.net.0.weight",
+                "feature_branch.net.0.weight",
+            )
+        ):
             return int(value.shape[1])
     if fallback is not None:
         return fallback
